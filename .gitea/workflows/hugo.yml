@@ -1,0 +1,72 @@
+# Gitea Actions workflow (runner unicomplex-4). GitHub ignores this directory; Gitea prefers it
+# over .github/workflows, so the Pages workflow there does not run on Gitea.
+name: Build and deploy Hugo site
+
+on:
+  push:
+    branches: ["master"]
+  pull_request:
+    branches: ["master"]
+  workflow_dispatch:
+
+# One deploy at a time; a running deploy is never cancelled halfway.
+concurrency:
+  group: hugo-site
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      HUGO_VERSION: 0.172.4
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # Plain binary, checked against the release's checksum file; no sudo or snap needed in the job container.
+      - name: Install Hugo
+        run: |
+          set -euo pipefail
+          base="https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}"
+          tarball="hugo_extended_${HUGO_VERSION}_linux-amd64.tar.gz"
+          bin="${{ runner.temp }}/bin"
+          mkdir -p "$bin"
+          curl -fsSL -o "${{ runner.temp }}/$tarball" "$base/$tarball"
+          curl -fsSL -o "${{ runner.temp }}/checksums.txt" "$base/hugo_${HUGO_VERSION}_checksums.txt"
+          (cd "${{ runner.temp }}" && grep " $tarball\$" checksums.txt | sha256sum -c -)
+          tar -xzf "${{ runner.temp }}/$tarball" -C "$bin" hugo
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Build with Hugo
+        env:
+          HUGO_CACHEDIR: ${{ runner.temp }}/hugo_cache
+          HUGO_ENVIRONMENT: production
+        run: |
+          hugo --minify
+          test -f public/index.html
+
+      # Only the default branch deploys; pull requests stop after the build.
+      # The key of the user web-deploy on unimatrix-934 runs only deploy-site and works only from
+      # this runner's address. DEPLOY_SSH_KEY is an Actions secret of this repository. The host key is
+      # pinned below (the ed25519 host key of unimatrix-934, listed under the address the runner connects to); update it if the host is reinstalled.
+      - name: Deploy to unimatrix-934
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="${{ runner.temp }}/ssh"
+          mkdir -p "$dir"
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$dir/key"
+          printf '%s\n' '192.168.122.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFQon/CqxjpVgu9G11jEP7IT8TyRDgzVGQ82y4MTz1dT' > "$dir/known_hosts"
+          tar -czf - -C public . | ssh -i "$dir/key" -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$dir/known_hosts" -o StrictHostKeyChecking=yes \
+            web-deploy@192.168.122.1 hanneseichblatt

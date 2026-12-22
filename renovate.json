@@ -20,7 +20,7 @@
   "regexManagers": [
     {
       "fileMatch": [
-        "^\\.github/workflows/hugo\\.yml$"
+        "^\\.(github|gitea)/workflows/hugo\\.yml$"
       ],
       "matchStrings": [
         "HUGO_VERSION:\\s*(?<currentValue>\\d+\\.\\d+\\.\\d+)"
